@@ -1,4 +1,4 @@
-# computah
+# Computah Tools
 
 Typed browser, terminal and computer use, with one grammar of steps.
 
