@@ -1,6 +1,6 @@
 {
 	"name": "@computah/tools",
-	"version": "0.1.9",
+	"version": "0.1.10",
 	"description": "Typed browser, terminal and computer use, with one grammar of steps.",
 	"exports": {
 		".": {

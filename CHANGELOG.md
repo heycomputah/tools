@@ -1,3 +1,10 @@
+## v0.1.10 (2026-11-28)
+
+### Other
+
+- rename package ([29a891a](https://github.com/heycomputah/tools/commit/29a891aa1aa00b2b6abbc5ad0c53eb2bdea03779))
+- restore dev engine range ([29a891a](https://github.com/heycomputah/tools/commit/29a891aa1aa00b2b6abbc5ad0c53eb2bdea03779))
+
 ## v0.1.9 (2026-11-20)
 
 ### Other
