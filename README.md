@@ -3,15 +3,15 @@
 Typed browser, terminal and computer use, with one grammar of steps.
 
 ```ts
-import { createBrowser, createComputer, createTerminal } from "computah";
+import { createBrowser, createComputer, createTerminal } from "@computah/tools";
 ```
 
-| Surface  | Runs on                             | Entry               |
-| -------- | ----------------------------------- | ------------------- |
-| Browser  | Playwright, in a Node child process | `computah/browser`  |
-| Terminal | tmux sessions                       | `computah/terminal` |
-| Computer | Cua Driver (`@trycua/cua-driver`)   | `computah/computer` |
-| Schemas  | Zod only, nothing from Node         | `computah/schema`   |
+| Surface  | Runs on                             | Entry                      |
+| -------- | ----------------------------------- | -------------------------- |
+| Browser  | Playwright, in a Node child process | `@computah/tools/browser`  |
+| Terminal | tmux sessions                       | `@computah/tools/termina`  |
+| Computer | Cua Driver (`@trycua/cua-driver`)   | `@computah/tools/computer` |
+| Schemas  | Zod only, nothing from Node         | `@computah/tools/schema`   |
 
 ## One shape
 

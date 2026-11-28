@@ -1,7 +1,7 @@
 {
-	"name": "computah",
+	"name": "@computah/tools",
 	"version": "0.1.9",
-	"description": "Computah, make computah real.",
+	"description": "Typed browser, terminal and computer use, with one grammar of steps.",
 	"exports": {
 		".": {
 			"types": "./dist/index.d.mts",
@@ -24,13 +24,14 @@
 			"import": "./dist/computer.mjs"
 		}
 	},
-	"main": "./dist/index.mjs",
-	"types": "./dist/index.d.mts",
 	"scripts": {
 		"lint": "biome check --write .",
 		"typecheck": "tsc --noEmit",
 		"build": "tsdown",
 		"test": "vitest run"
+	},
+	"publishConfig": {
+		"access": "public"
 	},
 	"keywords": [
 		"agent",
@@ -46,31 +47,29 @@
 	"devEngines": {
 		"runtime": {
 			"name": "node",
-			"version": "26.13.1",
+			"version": ">=24 <27",
 			"onFail": "download"
 		}
 	},
-	"packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
+	"packageManager": "pnpm@12.23.0+sha512.02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975",
 	"type": "module",
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.8",
-		"@types/node": "^26.6.6",
-		"knip": "^6.46.1",
+		"@biomejs/biome": "^2.6.9",
+		"@types/node": "^26.6.11",
+		"knip": "^6.49.0",
 		"tsdown": "^0.23.7",
 		"typescript": "7.1.0-beta",
-		"vitest": "^5.1.1"
+		"vitest": "^5.1.2"
 	},
 	"dependencies": {
-		"@trycua/cua-driver": "^0.54.0",
+		"@trycua/cua-driver": "^0.64.2",
 		"playwright-core": "^1.65.1",
 		"zod": "^4.6.7"
 	},
 	"files": [
-		"dist",
-		"README.md"
+		"dist"
 	],
 	"repository": {
-		"type": "git",
-		"url": "https://github.com/ryangarber/computah.git"
+		"url": "git+https://github.com/heycomputah/tools.git"
 	}
 }

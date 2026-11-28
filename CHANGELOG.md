@@ -8,49 +8,49 @@
 
 ### Bug Fixes
 
-- **browser:** spawn playwright with correct node binary in electron apps ([20e029a](https://github.com/ryangarber/computah/commit/20e029aff4dd4de18c584510f44b82d15abc06aa))
-- capture stderr and return it when binaries fail to spawn ([20e029a](https://github.com/ryangarber/computah/commit/20e029aff4dd4de18c584510f44b82d15abc06aa))
+- **browser:** spawn playwright with correct node binary in electron apps ([20e029a](https://github.com/heycomputah/tools/commit/20e029aff4dd4de18c584510f44b82d15abc06aa))
+- capture stderr and return it when binaries fail to spawn ([20e029a](https://github.com/heycomputah/tools/commit/20e029aff4dd4de18c584510f44b82d15abc06aa))
 
 ## v0.1.7 (2026-11-17)
 
 ### Other
 
-- bump dependencies ([18de1d7](https://github.com/ryangarber/computah/commit/18de1d753d2de6fbd2ca46d98dacea6a9a50b029))
+- bump dependencies ([18de1d7](https://github.com/heycomputah/tools/commit/18de1d753d2de6fbd2ca46d98dacea6a9a50b029))
 
 ## v0.1.6 (2026-11-14)
 
 ### Bug Fixes
 
-- use unique session label ([68ff8e8](https://github.com/ryangarber/computah/commit/68ff8e82f5177383dc62da06f3107e1b0f84f7dd))
+- use unique session label ([68ff8e8](https://github.com/heycomputah/tools/commit/68ff8e82f5177383dc62da06f3107e1b0f84f7dd))
 
 ## v0.1.5 (2026-11-12)
 
 ### Bug Fixes
 
-- use working screenshot, unix path on windows ([6fbc72f](https://github.com/ryangarber/computah/commit/6fbc72fd482b3fb9d2eb608fd35cc1f97a77674c))
+- use working screenshot, unix path on windows ([6fbc72f](https://github.com/heycomputah/tools/commit/6fbc72fd482b3fb9d2eb608fd35cc1f97a77674c))
 
 ## v0.1.4 (2026-11-12)
 
 ### Bug Fixes
 
-- kill embedded driver on exit ([366ed57](https://github.com/ryangarber/computah/commit/366ed57d7c25202089cbc7406b05b0f86fd03490))
+- kill embedded driver on exit ([366ed57](https://github.com/heycomputah/tools/commit/366ed57d7c25202089cbc7406b05b0f86fd03490))
 
 ## v0.1.3 (2026-11-11)
 
 ### Bug Fixes
 
-- use correct windows install location ([0bb8e0b](https://github.com/ryangarber/computah/commit/0bb8e0bbffc2c476d8ea00ce8c56e00f7f111ae6))
+- use correct windows install location ([0bb8e0b](https://github.com/heycomputah/tools/commit/0bb8e0bbffc2c476d8ea00ce8c56e00f7f111ae6))
 
 ## v0.1.2 (2026-11-11)
 
 ### Bug Fixes
 
-- search global node modules ([8ed47a1](https://github.com/ryangarber/computah/commit/8ed47a190ea43e12691a591ff284a109b1c59a72))
+- search global node modules ([8ed47a1](https://github.com/heycomputah/tools/commit/8ed47a190ea43e12691a591ff284a109b1c59a72))
 
 ## v0.1.1 (2026-11-11)
 
 ### Other
 
-- drop unused bun runtime ([3be9caa](https://github.com/ryangarber/computah/commit/3be9caa50bbee09da0dffda95cb3aaa99728c828))
-- add repository url [skip ci] ([0ad02cf](https://github.com/ryangarber/computah/commit/0ad02cf13f607eb90dc7c2fd48a39a6415e0c77c))
-- add license, workflows ([ca61dc0](https://github.com/ryangarber/computah/commit/ca61dc00fc58bad402998e37125f01f551d823b7))
+- drop unused bun runtime ([3be9caa](https://github.com/heycomputah/tools/commit/3be9caa50bbee09da0dffda95cb3aaa99728c828))
+- add repository url [skip ci] ([0ad02cf](https://github.com/heycomputah/tools/commit/0ad02cf13f607eb90dc7c2fd48a39a6415e0c77c))
+- add license, workflows ([ca61dc0](https://github.com/heycomputah/tools/commit/ca61dc00fc58bad402998e37125f01f551d823b7))

@@ -351,7 +351,7 @@ export const Driver = {
 		const options = () =>
 			sdk.EmbeddedDriverHostOptions.create({
 				binaryPath: windows ? binaryPath.replaceAll("\\", "/") : binaryPath,
-				hostBundleId: windows && !bundleId.trim() ? "computah" : bundleId,
+				hostBundleId: windows && !bundleId.trim() ? "computah-tools" : bundleId,
 				approveCapabilityManifest: false,
 				approveSessionPolicy: false,
 				dangerouslyBypassApprovals: false,
