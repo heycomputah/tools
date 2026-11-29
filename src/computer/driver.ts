@@ -455,16 +455,40 @@ export const Driver = {
 	},
 
 	/** A driver's own view of its grants: the app's, for the app's service. */
-	permissions: async (handle: DriverHandle, signal?: AbortSignal) => {
-		const { data, isError } = await handle.call(
+	permissions: async (handle: DriverHandle, signal?: AbortSignal) =>
+		(await Driver.checkPermissions(handle, signal)).grants,
+
+	/**
+	 * {@link Driver.permissions}, with why it could not tell where it could
+	 * not: an app too old (or too new) for this SDK refuses every call, and
+	 * that is not the same as lacking a grant.
+	 */
+	checkPermissions: async (
+		handle: DriverHandle,
+		signal?: AbortSignal,
+	): Promise<{
+		grants?: { accessibility: boolean; screenRecording: boolean };
+		error?: string;
+		incompatible?: boolean;
+	}> => {
+		const { data, isError, text } = await handle.call(
 			"check_permissions",
 			{ prompt: false },
 			signal,
 		);
-		if (isError) return undefined;
+		if (isError) {
+			return {
+				error: text,
+				...(/incompatible daemon|contract version/i.test(text)
+					? { incompatible: true }
+					: {}),
+			};
+		}
 		return {
-			accessibility: data.accessibility === true,
-			screenRecording: data.screen_recording === true,
+			grants: {
+				accessibility: data.accessibility === true,
+				screenRecording: data.screen_recording === true,
+			},
 		};
 	},
 

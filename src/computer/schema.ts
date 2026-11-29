@@ -308,14 +308,16 @@ export const zComputerCursor = z.object({
 	/**
 	 * Why not: `unsupported` (this platform has none), `not-installed` (the
 	 * Cua Driver app is missing), `not-running` (it is installed but its
-	 * service could not be reached), `permissions` (it lacks access),
-	 * `disabled` (the consumer turned it off).
+	 * service could not be reached or would not answer), `outdated` (its
+	 * release does not speak this SDK's protocol; `install()` replaces it),
+	 * `permissions` (it lacks access), `disabled` (the consumer turned it off).
 	 */
 	reason: z
 		.enum([
 			"unsupported",
 			"not-installed",
 			"not-running",
+			"outdated",
 			"permissions",
 			"disabled",
 		])

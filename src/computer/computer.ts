@@ -213,6 +213,10 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 	let appState: {
 		reachable: boolean;
 		grants?: { accessibility: boolean; screenRecording: boolean };
+		/** Why its grants could not be read, where they could not. */
+		error?: string;
+		/** Whether it refused this SDK's protocol: a release too old or new. */
+		incompatible?: boolean;
 	} = { reachable: false };
 
 	let target: Target | undefined;
@@ -267,7 +271,8 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 				: undefined;
 		appState = { reachable: !!service };
 		if (service) {
-			appState.grants = await Driver.permissions(service);
+			const checked = await Driver.checkPermissions(service);
+			appState = { reachable: true, ...checked };
 			const permitted =
 				appState.grants?.accessibility && appState.grants.screenRecording;
 			if (choice === "app" || permitted) return service;
@@ -1077,7 +1082,11 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 				? "not-installed"
 				: !appState.reachable
 					? "not-running"
-					: "permissions",
+					: appState.incompatible
+						? "outdated"
+						: appState.grants
+							? "permissions"
+							: "not-running",
 		};
 	};
 
