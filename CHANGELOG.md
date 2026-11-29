@@ -1,3 +1,13 @@
+## v0.1.11 (2026-11-29)
+
+### Features
+
+- reported outdated driver ([8709eae](https://github.com/heycomputah/tools/commit/8709eae70b97dc3bbadec7cd9ff4fcd587de2779))
+
+### Other
+
+- update readme [skip ci] ([2bbc06e](https://github.com/heycomputah/tools/commit/2bbc06e9d16ffc5b8d5adff7e9843dd75c7b9f3d))
+
 ## v0.1.10 (2026-11-28)
 
 ### Other
