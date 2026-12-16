@@ -1,3 +1,9 @@
+## v0.1.12 (2026-12-16)
+
+### Other
+
+- bump dependencies ([7f83244](https://github.com/heycomputah/tools/commit/7f83244a25c1477cd98929143f6d7d57b8e95889))
+
 ## v0.1.11 (2026-11-29)
 
 ### Features
