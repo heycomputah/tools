@@ -1,3 +1,13 @@
+## v0.1.13 (2026-12-20)
+
+### Bug Fixes
+
+- improve reliability of computer sessions ([6b01cde](https://github.com/heycomputah/tools/commit/6b01cde93b4cbaf96fd2d944e31a26a0593612ac))
+
+### Other
+
+- upgrade dependencies ([6b01cde](https://github.com/heycomputah/tools/commit/6b01cde93b4cbaf96fd2d944e31a26a0593612ac))
+
 ## v0.1.12 (2026-12-16)
 
 ### Other
