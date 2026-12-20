@@ -161,7 +161,11 @@ export const Outline = {
 		for (const raw of structured as Record<string, unknown>[]) {
 			if (!raw || typeof raw.element_index !== "number") continue;
 			const index = raw.element_index;
-			const id = text(raw.id) ?? text(raw.identifier) ?? ids.get(index);
+			const id =
+				text(raw.id) ??
+				text(raw.identifier) ??
+				text(raw.automation_id) ??
+				ids.get(index);
 			const frame = rect(raw.screenshot_frame);
 			elements.push({
 				index,

@@ -34,14 +34,19 @@ const elements = Outline.elements(
 			screenshot_frame: { x: 10, y: 20, w: 40, h: 20 },
 		}),
 		raw(3, "AXToolbar"),
-		raw(4, "AXButton", { label: "7", parent_index: 3, enabled: false }),
+		raw(4, "AXButton", {
+			label: "7",
+			parent_index: 3,
+			enabled: false,
+			automation_id: "ToolbarSeven",
+		}),
 		raw(5, "AXButton", { subrole: "AXCloseButton" }),
 	],
 	markdown,
 );
 
 describe("Outline.elements", () => {
-	it("reads elements, with ids from the outline's text", () => {
+	it("reads elements, with ids from structured rows or the outline's text", () => {
 		expect(elements).toHaveLength(6);
 		expect(elements[2]).toMatchObject({
 			index: 2,
@@ -50,7 +55,7 @@ describe("Outline.elements", () => {
 			label: "7",
 			frame: { x: 10, y: 20, width: 40, height: 20 },
 		});
-		expect(elements[4]?.id).toBeUndefined();
+		expect(elements[4]?.id).toBe("ToolbarSeven");
 		expect(elements[2] && Outline.center(elements[2])).toEqual({
 			x: 30,
 			y: 30,

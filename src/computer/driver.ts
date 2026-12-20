@@ -53,6 +53,8 @@ export interface ToolOutput {
 
 export interface DriverHandle {
 	mode: ComputerMode;
+	/** Advances whenever a session starts or revives, retiring cached tokens. */
+	readonly epoch: number;
 	call: (
 		name: string,
 		args?: Record<string, unknown>,
@@ -62,10 +64,42 @@ export interface DriverHandle {
 }
 
 const APP_NAME = "CuaDriver";
-/** How many labels a session tries before it gives up on a free one. */
+/** How many numbered labels a session tries before falling back to random ones. */
 const MAX_LABELS = 50;
+const FALLBACK_LABELS = 3;
 const INSTALLER = "https://cua.ai/driver/install.sh";
 const INSTALLER_WINDOWS = "https://cua.ai/driver/install.ps1";
+
+/**
+ * Tools that neither select nor require a session. Leaving `session` off them
+ * keeps status and permission probes from claiming a cursor label before the
+ * host ever acts, and from tripping the daemon's ended-session gate.
+ */
+const SESSIONLESS_TOOLS = new Set([
+	"check_permissions",
+	"health_report",
+	"get_guide",
+]);
+
+const SESSION_REFUSAL_CODES = new Set([
+	"session_ended",
+	"session_unavailable",
+	"session_owned_by_other_transport",
+	"session_policy_conflict",
+	"session_cleanup_pending",
+	"session_cleanup_partial",
+]);
+
+const isSessionRefusal = (code: string | undefined, text: string) =>
+	(!!code && SESSION_REFUSAL_CODES.has(code)) ||
+	/not available to this transport|live on another connection|has ended|is ending|cleanup is incomplete|could not be revived|already uses capture_scope/i.test(
+		text,
+	);
+
+const isTransportError = (text: string) =>
+	/daemon transport error|connection refused|no such file or directory|broken pipe|socket.*not.*listen/i.test(
+		text,
+	);
 
 /**
  * Where `install.ps1` puts `cua-driver.exe`: its bin directory on the user's
@@ -92,6 +126,18 @@ const windowsPaths = (home: string) => {
  * the host. So they are killed outright: SIGTERM does not end them either.
  */
 const children = new Set<number>();
+/**
+ * Owned daemon clients (`CuaDriver.connect`), whose UniFFI destructor sends
+ * `session_end` synchronously so the daemon drops their cursor and frees their
+ * session label as soon as this process exits.
+ */
+const daemonClients = new Set<DriverInstance>();
+
+const destroy = (object: unknown) => {
+	try {
+		(object as { uniffiDestroy?: () => void }).uniffiDestroy?.();
+	} catch {}
+};
 
 const kill = (pid: number) => {
 	try {
@@ -100,16 +146,19 @@ const kill = (pid: number) => {
 	children.delete(pid);
 };
 
-const killChildren = () => {
+const cleanupProcesses = () => {
+	for (const client of daemonClients) {
+		daemonClients.delete(client);
+		destroy(client);
+	}
 	for (const pid of children) kill(pid);
 };
 
-let killOnExit = false;
-
-const destroy = (object: unknown) => {
-	try {
-		(object as { uniffiDestroy?: () => void }).uniffiDestroy?.();
-	} catch {}
+let cleanupOnExit = false;
+const ensureExitCleanup = () => {
+	if (cleanupOnExit) return;
+	cleanupOnExit = true;
+	process.once("exit", cleanupProcesses);
 };
 
 const parse = (json: string | undefined): Record<string, unknown> => {
@@ -136,80 +185,274 @@ const describe = (error: unknown) => {
 	return errorMessage(error);
 };
 
+const toOutput = (
+	result: Awaited<ReturnType<DriverInstance["callTool"]>>,
+): ToolOutput => ({
+	text: result.text,
+	data: parse(result.structuredJson),
+	images: result.images.map((image) => ({
+		mime: image.mimeType,
+		data: image.dataBase64,
+	})),
+	isError: result.isError,
+	...(result.errorCode ? { code: result.errorCode } : {}),
+});
+
+const launchAppDaemon = async ({
+	instance,
+	app,
+	timeout,
+	signal,
+}: {
+	instance: DriverInstance;
+	app: string;
+	timeout: number;
+	signal?: AbortSignal;
+}) => {
+	if (instance.isAvailable()) return true;
+	// Through LaunchServices, so the service runs as the app and under the
+	// app's own permissions rather than this process's.
+	const opened = await new Promise<boolean>((resolve) => {
+		const child = spawn(
+			"/usr/bin/open",
+			["-n", "-g", "-a", app, "--args", "serve"],
+			{
+				stdio: "ignore",
+			},
+		);
+		child.on("error", () => resolve(false));
+		child.on("close", (code) => resolve(code === 0));
+	});
+	const deadline = Date.now() + timeout;
+	while (opened && Date.now() < deadline) {
+		if (instance.isAvailable()) return true;
+		await sleep(250, signal);
+	}
+	return instance.isAvailable();
+};
+
 const wrap = (
-	instance: DriverInstance,
+	initialInstance: DriverInstance,
 	mode: ComputerMode,
 	{
 		session,
 		owned,
+		relaunch,
+		rebind,
 		onClose,
-	}: { session?: string; owned: boolean; onClose?: () => Promise<void> },
+	}: {
+		session?: string;
+		owned: boolean;
+		relaunch?: (
+			instance: DriverInstance,
+			signal?: AbortSignal,
+		) => Promise<boolean>;
+		rebind?: () => DriverInstance;
+		onClose?: () => Promise<void>;
+	},
 ): DriverHandle => {
+	let instance = initialInstance;
+	const daemonBacked = owned && mode !== "in-process";
+	if (daemonBacked) {
+		daemonClients.add(instance);
+		ensureExitCleanup();
+	}
+
+	const replaceInstance = (next: DriverInstance) => {
+		const previous = instance;
+		instance = next;
+		if (daemonBacked) {
+			daemonClients.delete(previous);
+			daemonClients.add(next);
+			ensureExitCleanup();
+		}
+		destroy(previous);
+	};
+
 	/**
-	 * A named session belongs to the connection that first started it, for
-	 * as long as the driver service runs: no later connection may use it,
-	 * even once that one has gone. So a service shared between connections
-	 * (the app's, kept running across a host's restarts) is asked for the
-	 * label, then for `label 2`, `label 3`, … until one is free. The cursor
-	 * wears whichever it got.
+	 * A live session belongs to the connection that holds it; an ended one
+	 * stays refused on ordinary calls until `start_session` revives it, or
+	 * another free label (`label 2`, `label 3`, …) is claimed. If a session
+	 * later ends or is revoked under this handle, `reclaim` revives it or
+	 * moves to a free label transparently.
 	 */
-	let label: Promise<string | undefined> | undefined;
-	const start = () => {
-		label ??= (async () => {
-			if (!session) return undefined;
-			for (let attempt = 1; attempt <= MAX_LABELS; attempt++) {
-				const name = attempt === 1 ? session : `${session} ${attempt}`;
-				const result = await instance
-					.callTool("start_session", JSON.stringify({ session: name }))
-					.then((result) => (result.isError ? result.text : undefined))
-					.catch(describe);
-				if (result === undefined) return name;
-				// Not refused for its name: a driver without sessions, say.
-				if (!/not available to this transport|has ended/i.test(result)) break;
+	let epoch = 0;
+	let active: string | undefined;
+	let unsupported = false;
+	let starting: Promise<string | undefined> | undefined;
+	let closed = false;
+
+	const candidates = (preferred?: string) => {
+		if (!session) return [];
+		const names: string[] = [];
+		if (preferred) names.push(preferred);
+		for (let attempt = 1; attempt <= MAX_LABELS; attempt++) {
+			const name = attempt === 1 ? session : `${session} ${attempt}`;
+			if (name !== preferred) names.push(name);
+		}
+		for (let extra = 0; extra < FALLBACK_LABELS; extra++) {
+			const suffix = Math.random().toString(36).slice(2, 6);
+			const name = `${session} ${suffix}`;
+			if (!names.includes(name)) names.push(name);
+		}
+		return names;
+	};
+
+	const tryCandidates = async (preferred?: string, signal?: AbortSignal) => {
+		for (const name of candidates(preferred)) {
+			signal?.throwIfAborted();
+			const result = await instance.callTool(
+				"start_session",
+				JSON.stringify({ session: name }),
+				signal ? { signal } : undefined,
+			);
+			if (!result.isError) {
+				epoch++;
+				active = name;
+				return { ok: true as const, name };
 			}
-			return session;
-		})();
-		return label;
+			if (/unknown tool/i.test(result.text)) {
+				unsupported = true;
+				active = session;
+				return { ok: true as const, name: session };
+			}
+			if (isSessionRefusal(result.errorCode, result.text)) continue;
+			// Refused for a reason unrelated to the label (`permissions_pending`,
+			// say): leave `active` unset so the next call tries again.
+			return { ok: false as const, exhausted: false };
+		}
+		return { ok: false as const, exhausted: true };
+	};
+
+	const acquire = async (
+		preferred?: string,
+		signal?: AbortSignal,
+	): Promise<string | undefined> => {
+		if (!session || closed) return undefined;
+		if (unsupported) return session;
+		if (relaunch && !instance.isAvailable()) {
+			await relaunch(instance, signal);
+		}
+		let outcome: Awaited<ReturnType<typeof tryCandidates>>;
+		try {
+			outcome = await tryCandidates(preferred, signal);
+		} catch (error) {
+			if (signal?.aborted) throw signal.reason;
+			if (
+				relaunch &&
+				!instance.isAvailable() &&
+				isTransportError(describe(error)) &&
+				(await relaunch(instance, signal))
+			) {
+				outcome = await tryCandidates(undefined, signal);
+			} else {
+				throw error;
+			}
+		}
+		if (!outcome.ok && outcome.exhausted && rebind && !closed) {
+			// Every label was refused as unavailable: this client's own
+			// transport id was closed on the daemon. Mint a fresh one.
+			replaceInstance(rebind());
+			outcome = await tryCandidates(undefined, signal);
+		}
+		return outcome.ok ? outcome.name : undefined;
+	};
+
+	const ensureSession = (signal?: AbortSignal, preferred?: string) => {
+		if (active !== undefined) return Promise.resolve(active);
+		if (!starting) {
+			const run = acquire(preferred, signal).finally(() => {
+				if (starting === run) starting = undefined;
+			});
+			starting = run;
+		}
+		return starting;
+	};
+
+	const reclaim = (stale: string | undefined, signal?: AbortSignal) => {
+		if (active === stale) active = undefined;
+		return ensureSession(signal, stale);
 	};
 
 	return {
 		mode,
+		get epoch() {
+			return epoch;
+		},
 		call: async (name, args = {}, signal) => {
 			signal?.throwIfAborted();
-			try {
-				const active = await start();
-				const result = await instance.callTool(
+			const usesSession =
+				!!session &&
+				args.session === undefined &&
+				!SESSIONLESS_TOOLS.has(name) &&
+				name !== "start_session" &&
+				name !== "end_session";
+			const invoke = (label: string | undefined) =>
+				instance.callTool(
 					name,
-					JSON.stringify(active ? { session: active, ...args } : args),
+					JSON.stringify(label ? { session: label, ...args } : args),
 					signal ? { signal } : undefined,
 				);
-				return {
-					text: result.text,
-					data: parse(result.structuredJson),
-					images: result.images.map((image) => ({
-						mime: image.mimeType,
-						data: image.dataBase64,
-					})),
-					isError: result.isError,
-					...(result.errorCode ? { code: result.errorCode } : {}),
-				};
+			try {
+				let used = usesSession ? await ensureSession(signal) : undefined;
+				let result: Awaited<ReturnType<DriverInstance["callTool"]>>;
+				try {
+					result = await invoke(used);
+				} catch (error) {
+					if (signal?.aborted) throw signal.reason;
+					if (
+						relaunch &&
+						!instance.isAvailable() &&
+						isTransportError(describe(error)) &&
+						(await relaunch(instance, signal))
+					) {
+						active = undefined;
+						used = usesSession ? await ensureSession(signal) : undefined;
+						result = await invoke(used);
+					} else {
+						throw error;
+					}
+				}
+				if (
+					usesSession &&
+					result.isError &&
+					isSessionRefusal(result.errorCode, result.text)
+				) {
+					const revived = await reclaim(used, signal);
+					if (revived !== undefined) {
+						result = await invoke(revived);
+					}
+				}
+				return toOutput(result);
 			} catch (error) {
 				if (signal?.aborted) throw signal.reason;
 				return { text: describe(error), data: {}, images: [], isError: true };
 			}
 		},
 		close: async () => {
+			closed = true;
+			const claimed = active;
+			active = undefined;
+			starting = undefined;
 			if (owned) {
-				// Ends the run's session, and with it the cursor it drew.
-				const active = label && (await label);
-				await instance
-					.callTool(
-						"end_session",
-						JSON.stringify(active ? { session: active } : {}),
-					)
-					.catch(() => {});
-				await instance.shutdown().catch(() => {});
-				destroy(instance);
+				if (daemonBacked) {
+					// Destroying a daemon client drops `DaemonBackend`, which
+					// sends `session_end` for this connection's own transport
+					// id: its cursor is removed and its label is released to
+					// the next connection without touching any other owner's
+					// session or leaving an explicit-end tombstone behind.
+					daemonClients.delete(instance);
+					await instance.shutdown().catch(() => {});
+					destroy(instance);
+				} else {
+					if (claimed && !unsupported) {
+						await instance
+							.callTool("end_session", JSON.stringify({ session: claimed }))
+							.catch(() => {});
+					}
+					await instance.shutdown().catch(() => {});
+					destroy(instance);
+				}
 			}
 			await onClose?.();
 		},
@@ -303,25 +546,21 @@ export const Driver = {
 		signal?: AbortSignal;
 	}): Promise<DriverHandle | undefined> => {
 		const instance = sdk.CuaDriver.connect(undefined);
-		const handle = () => wrap(instance, "app", { session, owned: true });
-		if (instance.isAvailable()) return handle();
-		if (launch && app && process.platform === "darwin") {
-			// Through LaunchServices, so the service runs as the app and under
-			// the app's own permissions rather than this process's.
-			const opened = await new Promise<boolean>((resolve) => {
-				const child = spawn(
-					"/usr/bin/open",
-					["-n", "-g", "-a", app, "--args", "serve"],
-					{ stdio: "ignore" },
-				);
-				child.on("error", () => resolve(false));
-				child.on("close", (code) => resolve(code === 0));
+		const canLaunch = launch && !!app && process.platform === "darwin";
+		const relaunch = canLaunch
+			? (target: DriverInstance, sig?: AbortSignal) =>
+					launchAppDaemon({ instance: target, app, timeout, signal: sig })
+			: undefined;
+		if (
+			instance.isAvailable() ||
+			(relaunch && (await relaunch(instance, signal)))
+		) {
+			return wrap(instance, "app", {
+				session,
+				owned: true,
+				relaunch,
+				rebind: () => sdk.CuaDriver.connect(undefined),
 			});
-			const deadline = Date.now() + timeout;
-			while (opened && Date.now() < deadline) {
-				if (instance.isAvailable()) return handle();
-				await sleep(250, signal);
-			}
 		}
 		destroy(instance);
 		return undefined;
@@ -375,13 +614,11 @@ export const Driver = {
 		try {
 			const connection = await host.start();
 			children.add(connection.pid);
-			if (!killOnExit) {
-				killOnExit = true;
-				process.once("exit", killChildren);
-			}
+			ensureExitCleanup();
 			return wrap(sdk.CuaDriver.connect(connection.socketPath), "embedded", {
 				session,
 				owned: true,
+				rebind: () => sdk.CuaDriver.connect(connection.socketPath),
 				onClose: async () => {
 					await host.stop().catch(() => {});
 					destroy(host);
@@ -401,11 +638,12 @@ export const Driver = {
 	},
 
 	/**
-	 * Ends every `cua-driver` started by {@link Driver.embedded} at once, and
-	 * synchronously, for a host about to exit some way Node's `exit` event
-	 * does not see (a native quit, say). Plain exits already do this.
+	 * Ends every `cua-driver` started by {@link Driver.embedded} and releases
+	 * every owned daemon session at once, synchronously, for a host about to
+	 * exit some way Node's `exit` event does not see (a native quit, say).
+	 * Plain exits already do this.
 	 */
-	killEmbedded: () => killChildren(),
+	killEmbedded: () => cleanupProcesses(),
 
 	/** A driver made elsewhere: left running when this one is closed. */
 	external: (
@@ -418,6 +656,7 @@ export const Driver = {
 			: wrap(sdk.CuaDriver.connect(choice.socketPath), "external", {
 					session,
 					owned: true,
+					rebind: () => sdk.CuaDriver.connect(choice.socketPath),
 				}),
 
 	/**

@@ -107,6 +107,7 @@ interface Target {
 
 interface Snapshot {
 	windowId: number;
+	epoch: number;
 	elements: OutlineElement[];
 	keys: Map<number, string>;
 	markdown: string;
@@ -174,6 +175,7 @@ const translate = (message: string) =>
 	message
 		.replace(/delivery_mode:\s*"foreground"/g, "`foreground: true`")
 		.replace(/\bbring_to_front\b/g, "the `window` step's `activate`")
+		.replace(/\blist_windows\b/g, "`windows`")
 		.replace(/\bget_window_state\b/g, "`read`")
 		.replace(/\binvoke_menu\b/g, "`menu`")
 		.replace(/\bset_value\b/g, "`type`");
@@ -503,6 +505,7 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 		const elements = Outline.elements(output.data.elements, markdown);
 		const taken: Snapshot = {
 			windowId: window.windowId,
+			epoch: driver.epoch,
 			elements,
 			keys: Outline.keys(elements),
 			markdown,
@@ -515,10 +518,16 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 		return { snapshot: taken, image, output };
 	};
 
+	const hasCurrentSnapshot = (driver: DriverHandle) =>
+		!!snapshot &&
+		!dirty &&
+		snapshot.windowId === target?.windowId &&
+		snapshot.epoch === driver.epoch;
+
 	/** The target window's tree as it is now. */
 	const current = async (driver: DriverHandle, signal?: AbortSignal) => {
-		const window = needTarget();
-		if (snapshot && !dirty && snapshot.windowId === window.windowId) {
+		needTarget();
+		if (snapshot && hasCurrentSnapshot(driver)) {
 			return snapshot;
 		}
 		return (await read(driver, { signal })).snapshot;
@@ -681,6 +690,36 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 			dirty = true;
 			return done(output);
 		};
+		/**
+		 * Runs a call against a resolved target, re-reading once if a cached
+		 * snapshot's `element_token` went stale (after a session revival or a
+		 * background UI update).
+		 */
+		const callResolved = async (
+			targetStep: {
+				ref?: string;
+				selector?: string;
+				x?: number;
+				y?: number;
+			},
+			run: (resolved: Resolved | undefined) => Promise<ToolOutput>,
+		) => {
+			const fromCache = hasCurrentSnapshot(driver);
+			let resolved = await resolve(driver, targetStep, signal);
+			let output = await run(resolved);
+			if (
+				fromCache &&
+				resolved?.kind === "element" &&
+				output.isError &&
+				output.code === "stale_element_token"
+			) {
+				dirty = true;
+				resolved = await resolve(driver, targetStep, signal);
+				output = await run(resolved);
+			}
+			dirty = true;
+			return { output, resolved };
+		};
 
 		switch (step.action) {
 			case "windows": {
@@ -752,7 +791,8 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 			}
 
 			case "click": {
-				const resolved = await resolve(driver, step, signal);
+				const fromCache = hasCurrentSnapshot(driver);
+				let resolved = await resolve(driver, step, signal);
 				if (!resolved)
 					throw new Error("click needs a ref, selector, or x and y");
 				const button = step.button ?? "left";
@@ -763,15 +803,35 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 					...delivery(step.foreground),
 				};
 				if (resolved.kind === "element") {
-					const at = { element_token: resolved.element.token };
-					if (count === 2 && button === "left") {
-						return await act("double_click", {
-							...at,
-							...delivery(step.foreground),
-						});
-					}
-					if (count === 1) {
-						return await act("click", { ...at, button, ...extra });
+					const clickElement = (token: string) =>
+						count === 2 && button === "left"
+							? driver.call(
+									"double_click",
+									{ element_token: token, ...delivery(step.foreground) },
+									signal,
+								)
+							: count === 1
+								? driver.call(
+										"click",
+										{ element_token: token, button, ...extra },
+										signal,
+									)
+								: undefined;
+					let output = await clickElement(resolved.element.token);
+					if (output) {
+						if (
+							fromCache &&
+							output.isError &&
+							output.code === "stale_element_token"
+						) {
+							dirty = true;
+							resolved = await resolve(driver, step, signal);
+							if (resolved?.kind === "element") {
+								output = await clickElement(resolved.element.token);
+							}
+						}
+						dirty = true;
+						if (output) return done(output);
 					}
 					// Only a point can be clicked more than twice.
 					const point = await pixels(driver, step, context.image, signal);
@@ -832,31 +892,43 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 			}
 
 			case "type": {
-				const resolved = await resolve(driver, step, signal);
 				const window = needTarget();
 				let result: string | undefined;
-				if (resolved?.kind === "element" && step.clear !== false) {
+				if ((step.ref || step.selector) && step.clear !== false) {
 					// Setting the value replaces it; where an app will not have
 					// its value set, the text is typed into the element instead.
-					const set = await driver.call(
-						"set_value",
-						{ element_token: resolved.element.token, value: step.text },
-						signal,
+					const { output: set, resolved } = await callResolved(
+						step,
+						async (target) =>
+							target?.kind === "element"
+								? await driver.call(
+										"set_value",
+										{ element_token: target.element.token, value: step.text },
+										signal,
+									)
+								: { text: "", data: {}, images: [], isError: true },
 					);
-					dirty = true;
-					result = set.isError
-						? await act("type_text", {
-								element_token: resolved.element.token,
+					result =
+						set.isError && resolved?.kind === "element"
+							? await act("type_text", {
+									element_token: resolved.element.token,
+									text: step.text,
+									...delivery(step.foreground),
+								})
+							: done(set);
+				} else {
+					const { output } = await callResolved(step, (resolved) =>
+						driver.call(
+							"type_text",
+							{
+								...where(resolved, true),
 								text: step.text,
 								...delivery(step.foreground),
-							})
-						: summarize(set);
-				} else {
-					result = await act("type_text", {
-						...where(resolved, true),
-						text: step.text,
-						...delivery(step.foreground),
-					});
+							},
+							signal,
+						),
+					);
+					result = done(output);
 				}
 				if (step.submit) {
 					await act("press_key", {
@@ -870,29 +942,49 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 			}
 
 			case "press": {
-				const resolved = await resolve(driver, step, signal);
+				let fromCache = hasCurrentSnapshot(driver);
+				let resolved = await resolve(driver, step, signal);
 				const chords = Keys.parse(step.keys).map(toDriverKeys);
 				let result: string | undefined;
 				for (const [index, chord] of chords.entries()) {
 					const last = index === chords.length - 1;
-					const at = {
-						...where(resolved),
-						...delivery(step.foreground),
-						// Only the last key waits to see what the keys brought up.
-						...(last ? {} : { post_action_wait: "none" }),
+					const sendChord = (target: Resolved | undefined) => {
+						const at = {
+							...where(target),
+							...delivery(step.foreground),
+							// Only the last key waits to see what the keys brought up.
+							...(last ? {} : { post_action_wait: "none" }),
+						};
+						return chord.modifiers.length
+							? driver.call(
+									"hotkey",
+									{ ...at, keys: [...chord.modifiers, chord.key] },
+									signal,
+								)
+							: driver.call("press_key", { ...at, key: chord.key }, signal);
 					};
-					result = chord.modifiers.length
-						? await act("hotkey", {
-								...at,
-								keys: [...chord.modifiers, chord.key],
-							})
-						: await act("press_key", { ...at, key: chord.key });
+					let output = await sendChord(resolved);
+					if (
+						fromCache &&
+						resolved?.kind === "element" &&
+						output.isError &&
+						output.code === "stale_element_token"
+					) {
+						dirty = true;
+						fromCache = false;
+						resolved = await resolve(driver, step, signal);
+						output = await sendChord(resolved);
+					}
+					dirty = true;
+					fromCache = false;
+					result = done(output);
 				}
 				return result;
 			}
 
 			case "scroll": {
-				const resolved = await resolve(driver, step, signal);
+				let fromCache = hasCurrentSnapshot(driver);
+				let resolved = await resolve(driver, step, signal);
 				const dy = step.dy ?? (step.dx ? 0 : 5);
 				const dx = step.dx ?? 0;
 				let result: string | undefined;
@@ -901,12 +993,32 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 					[dx, "right", "left"],
 				] as const) {
 					if (!amount) continue;
-					result = await act("scroll", {
-						...where(resolved),
-						direction: amount > 0 ? forward : back,
-						amount: Math.abs(Math.round(amount)),
-						...delivery(step.foreground),
-					});
+					const sendScroll = (target: Resolved | undefined) =>
+						driver.call(
+							"scroll",
+							{
+								...where(target),
+								direction: amount > 0 ? forward : back,
+								amount: Math.abs(Math.round(amount)),
+								...delivery(step.foreground),
+							},
+							signal,
+						);
+					let output = await sendScroll(resolved);
+					if (
+						fromCache &&
+						resolved?.kind === "element" &&
+						output.isError &&
+						output.code === "stale_element_token"
+					) {
+						dirty = true;
+						fromCache = false;
+						resolved = await resolve(driver, step, signal);
+						output = await sendScroll(resolved);
+					}
+					dirty = true;
+					fromCache = false;
+					result = done(output);
 				}
 				return result;
 			}
@@ -1041,14 +1153,39 @@ export const createComputer = (options: ComputerOptions = {}): Computer => {
 					maximize: ["AXZoomButton", "AXFullScreenButton"],
 					close: ["AXCloseButton"],
 				}[step.op];
-				const tree = await current(driver, signal);
-				const button = tree.elements.find(
-					(element) => !!element.subrole && subroles.includes(element.subrole),
+				const findButton = async () => {
+					const tree = await current(driver, signal);
+					const found = tree.elements.find(
+						(element) =>
+							!!element.subrole && subroles.includes(element.subrole),
+					);
+					if (!found) {
+						throw new Error(`This window has no ${step.op} button to press.`);
+					}
+					return found;
+				};
+				const fromCache = hasCurrentSnapshot(driver);
+				let button = await findButton();
+				let output = await driver.call(
+					"click",
+					{ element_token: button.token },
+					signal,
 				);
-				if (!button) {
-					throw new Error(`This window has no ${step.op} button to press.`);
+				if (
+					fromCache &&
+					output.isError &&
+					output.code === "stale_element_token"
+				) {
+					dirty = true;
+					button = await findButton();
+					output = await driver.call(
+						"click",
+						{ element_token: button.token },
+						signal,
+					);
 				}
-				const result = await act("click", { element_token: button.token });
+				dirty = true;
+				const result = done(output);
 				if (step.op === "close") {
 					target = undefined;
 					snapshot = undefined;
